@@ -1,6 +1,7 @@
 package fr.soe.a3s.ui.main.dialogs;
 
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.GridLayout;
 import java.util.ArrayList;
@@ -9,6 +10,8 @@ import java.util.List;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -23,12 +26,10 @@ import fr.soe.a3s.ui.Facade;
 
 public class ModdsetsSelectionDialog extends AbstractDialog {
 
-	private CheckBoxList listEvents;
 	private CheckBoxList listRepositories;
-	private JScrollPane scrollPane1, scrollPane2;
+	private EventsPanel eventGroupsPanel;
 	private final RepositoryService repositoryService = new RepositoryService();
-	private final List<EventDTO> eventDTOs = new ArrayList<EventDTO>();
-	private List<RepositoryDTO> repositoryDTOs = new ArrayList<RepositoryDTO>();
+	private List<RepositoryDTO> repositoryDTOs = new ArrayList<>();
 
 	public ModdsetsSelectionDialog(Facade facade) {
 		super(facade, "Modsets", true);
@@ -44,19 +45,16 @@ public class ModdsetsSelectionDialog extends AbstractDialog {
 			centerPanel.setLayout(grid1);
 			this.add(centerPanel, BorderLayout.CENTER);
 
-			JPanel repositoriesPanel = new JPanel();
-			repositoriesPanel.setLayout(new BorderLayout());
+			JScrollPane scrollPane1;
 			{
-				repositoriesPanel.setBorder(BorderFactory.createTitledBorder(
-						BorderFactory.createEtchedBorder(),
-						"Get addon group from Repository"));
 				listRepositories = new CheckBoxList();
 				scrollPane1 = new JScrollPane(listRepositories);
 				scrollPane1.setColumnHeader(null);
 				scrollPane1.setBorder(BorderFactory
 						.createEtchedBorder(BevelBorder.LOWERED));
-				repositoriesPanel.add(scrollPane1, BorderLayout.CENTER);
 			}
+			JPanel repositoriesPanel = new CollapsiblePanel(
+					"Get addon group from Repository", scrollPane1);
 
 			JPanel eventsPanel = new JPanel();
 			eventsPanel.setLayout(new BorderLayout());
@@ -64,8 +62,8 @@ public class ModdsetsSelectionDialog extends AbstractDialog {
 				eventsPanel.setBorder(BorderFactory.createTitledBorder(
 						BorderFactory.createEtchedBorder(),
 						"Get addon group from Event"));
-				listEvents = new CheckBoxList();
-				scrollPane2 = new JScrollPane(listEvents);
+				eventGroupsPanel = new EventsPanel();
+				JScrollPane scrollPane2 = new JScrollPane(eventGroupsPanel);
 				scrollPane2.setColumnHeader(null);
 				scrollPane2.setBorder(BorderFactory
 						.createEtchedBorder(BevelBorder.LOWERED));
@@ -101,24 +99,12 @@ public class ModdsetsSelectionDialog extends AbstractDialog {
 		}
 		listRepositories.setListData(tab1);
 
+		eventGroupsPanel.clearGroups();
 		for (RepositoryDTO repositoryDTO : repositoryDTOs) {
-			List<EventDTO> list = repositoryService.getEvents(repositoryDTO
+			List<EventDTO> events = repositoryService.getEvents(repositoryDTO
 					.getName());
-			for (EventDTO eventDTO : list) {
-				eventDTOs.add(eventDTO);
-			}
+			eventGroupsPanel.addRepositoryEvents(repositoryDTO.getName(), events);
 		}
-
-		Collections.sort(eventDTOs);
-
-		JCheckBox[] tab2 = new JCheckBox[eventDTOs.size()];
-		for (int i = 0; i < eventDTOs.size(); i++) {
-			String profileName = eventDTOs.get(i).getName();
-			JCheckBox checkBox = new JCheckBox();
-			checkBox.setText(profileName);
-			tab2[i] = checkBox;
-		}
-		listEvents.setListData(tab2);
 	}
 
 	@Override
@@ -135,16 +121,7 @@ public class ModdsetsSelectionDialog extends AbstractDialog {
 			}
 		}
 
-		List<EventDTO> selectedEventDTOs = new ArrayList<EventDTO>();
-		for (int i = 0; i < listEvents.getSelectedItems().size(); i++) {
-			String name = listEvents.getSelectedItems().get(i);
-			for (EventDTO eventDTO : eventDTOs) {
-				if (eventDTO.getName().equals(name)) {
-					selectedEventDTOs.add(eventDTO);
-					break;
-				}
-			}
-		}
+		List<EventDTO> selectedEventDTOs = eventGroupsPanel.getSelectedEvents();
 
 		{
 			List<String> repositoryNames = new ArrayList<String>();
@@ -171,5 +148,163 @@ public class ModdsetsSelectionDialog extends AbstractDialog {
 	@Override
 	protected void menuExitPerformed() {
 		this.dispose();
+	}
+
+	static class CollapsiblePanel extends JPanel {
+
+		private final Component content;
+		private final JButton toggleButton;
+
+		CollapsiblePanel(String title, Component content) {
+			super(new BorderLayout());
+			this.content = content;
+			setBorder(BorderFactory.createTitledBorder(
+					BorderFactory.createEtchedBorder(), title));
+
+			toggleButton = new JButton("Show master repositories");
+			toggleButton.addActionListener(event -> setExpanded(!isExpanded()));
+			add(toggleButton, BorderLayout.NORTH);
+			add(content, BorderLayout.CENTER);
+			setExpanded(false);
+		}
+
+		boolean isExpanded() {
+			return content.isVisible();
+		}
+
+		JButton getToggleButton() {
+			return toggleButton;
+		}
+
+		private void setExpanded(boolean expanded) {
+			content.setVisible(expanded);
+			toggleButton.setText(expanded ? "Hide repositories" : "Show repositories");
+			int maximumHeight = expanded ? Integer.MAX_VALUE : getPreferredSize().height;
+			setMaximumSize(new Dimension(Integer.MAX_VALUE, maximumHeight));
+			revalidate();
+			repaint();
+		}
+	}
+
+	static class EventsPanel extends JPanel {
+
+		private final List<EventRepositoryGroup> groups = new ArrayList<EventRepositoryGroup>();
+
+		EventsPanel() {
+			setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+		}
+
+		void clearGroups() {
+			groups.clear();
+			removeAll();
+			revalidate();
+			repaint();
+		}
+
+		void addRepositoryEvents(String repositoryName, List<EventDTO> events) {
+			if (events == null || events.isEmpty()) {
+				return;
+			}
+
+			List<EventDTO> sortedEvents = new ArrayList<EventDTO>(events);
+			Collections.sort(sortedEvents);
+			EventRepositoryGroup group = new EventRepositoryGroup(repositoryName, sortedEvents);
+			int groupIndex = 0;
+			while (groupIndex < groups.size()
+					&& groups.get(groupIndex).getRepositoryName()
+					.compareToIgnoreCase(repositoryName) <= 0) {
+				groupIndex++;
+			}
+			groups.add(groupIndex, group);
+			add(group, groupIndex);
+			revalidate();
+			repaint();
+		}
+
+		List<EventRepositoryGroup> getGroups() {
+			return Collections.unmodifiableList(groups);
+		}
+
+		List<EventDTO> getSelectedEvents() {
+			List<EventDTO> selectedEvents = new ArrayList<EventDTO>();
+			for (EventRepositoryGroup group : groups) {
+				selectedEvents.addAll(group.getSelectedEvents());
+			}
+			return selectedEvents;
+		}
+	}
+
+	/**
+	 * Implements the logic for collapsible, sorted groups of repo-events.
+	 */
+	static class EventRepositoryGroup extends JPanel {
+
+		private final String repositoryName;
+		private final List<EventDTO> events;
+		private final List<JCheckBox> eventCheckBoxes = new ArrayList<JCheckBox>();
+		private final JPanel contentPanel = new JPanel();
+		private final JButton toggleButton;
+
+		EventRepositoryGroup(String repositoryName, List<EventDTO> events) {
+			super(new BorderLayout());
+			this.repositoryName = repositoryName;
+			this.events = new ArrayList<EventDTO>(events);
+			setBorder(BorderFactory.createEtchedBorder());
+			setAlignmentX(Component.LEFT_ALIGNMENT);
+
+			toggleButton = new JButton();
+			toggleButton.addActionListener(event -> setExpanded(!isExpanded()));
+			add(toggleButton, BorderLayout.NORTH);
+
+			contentPanel.setLayout(new BoxLayout(contentPanel, BoxLayout.Y_AXIS));
+			for (EventDTO eventDTO : this.events) {
+				JCheckBox checkBox = new JCheckBox(eventDTO.getName());
+				checkBox.setAlignmentX(Component.LEFT_ALIGNMENT);
+				eventCheckBoxes.add(checkBox);
+				contentPanel.add(checkBox);
+			}
+			add(contentPanel, BorderLayout.CENTER);
+			setExpanded(false);
+		}
+
+		String getRepositoryName() {
+			return repositoryName;
+		}
+
+		List<EventDTO> getEvents() {
+			return Collections.unmodifiableList(events);
+		}
+
+		JButton getToggleButton() {
+			return toggleButton;
+		}
+
+		//Helper method for unit testing
+		JCheckBox getEventCheckBox(int index) {
+			return eventCheckBoxes.get(index);
+		}
+
+		List<EventDTO> getSelectedEvents() {
+			List<EventDTO> selectedEvents = new ArrayList<EventDTO>();
+			for (int i = 0; i < eventCheckBoxes.size(); i++) {
+				if (eventCheckBoxes.get(i).isSelected()) {
+					selectedEvents.add(events.get(i));
+				}
+			}
+			return selectedEvents;
+		}
+
+		boolean isExpanded() {
+			return contentPanel.isVisible();
+		}
+
+		private void setExpanded(boolean expanded) {
+			contentPanel.setVisible(expanded);
+			toggleButton.setText((expanded ? "Hide " : "Show ") + repositoryName + " - Modsets");
+			int maximumHeight = expanded ? Integer.MAX_VALUE : getPreferredSize().height;
+			setMaximumSize(new Dimension(Integer.MAX_VALUE, maximumHeight));
+			revalidate();
+			repaint();
+		}
 	}
 }
